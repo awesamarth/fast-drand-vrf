@@ -1,0 +1,22 @@
+{
+  "name": "backend",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start:same-block": "bun run src/same-block/index.ts",
+    "start:callback": "bun run src/callback/index.ts",
+    "keygen": "bun run src/keygen.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^25.5.2"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.0.1",
+    "viem": "^2.47.11"
+  }
+}

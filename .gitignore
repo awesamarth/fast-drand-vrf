@@ -1,0 +1,15 @@
+# Dependencies
+foundry-project/lib/
+backend/node_modules/
+
+# Env
+backend/.env
+
+# Foundry
+foundry-project/cache/
+foundry-project/out/
+foundry-project/broadcast/*/31337/
+foundry-project/broadcast/**/dry-run/
+
+# OS
+.DS_Store
