@@ -254,13 +254,12 @@ async function replayEvents(
   toBlock: bigint
 ) {
   const logs = await publicClient.getLogs({
-    abi: CONSUMER_ABI,
-    event: CONSUMER_ABI.find((x: any) => x.name === "RandomnessRequested") as any,
+    event: parseAbiItem("event RandomnessRequested(uint256 indexed requestId, address indexed requester, uint256 commitBlock)"),
     fromBlock,
     toBlock,
   });
   for (const log of logs) {
-    const { requestId, commitBlock } = (log as any).args;
+    const { requestId, commitBlock } = log.args as { requestId: bigint; commitBlock: bigint };
     const contractAddress = log.address as `0x${string}`;
     addPending(BigInt(commitBlock), { requestId: BigInt(requestId), contractAddress });
   }

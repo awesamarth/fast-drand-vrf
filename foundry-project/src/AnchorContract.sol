@@ -39,6 +39,7 @@ contract AnchorContract is Ownable {
 
     struct BlockRandomness {
         bytes32 seed;       // keccak256(vrfProof)
+        bytes vrfProof;     // BLS.sign(vrfPrivKey, drandSig || blockNumber), 96 bytes uncompressed G1
         uint64 drandRound;  // which drand round was used as VRF input base
         bool exists;
     }
@@ -159,7 +160,7 @@ contract AnchorContract is Ownable {
             revert VRFVerificationFailed();
         }
 
-        blockRandomness[blockNumber] = BlockRandomness({seed: seed, drandRound: latestDrandRound, exists: true});
+        blockRandomness[blockNumber] = BlockRandomness({seed: seed, vrfProof: vrfProof, drandRound: latestDrandRound, exists: true});
 
         emit BlockRandomnessPosted(blockNumber, seed);
     }
@@ -189,7 +190,7 @@ contract AnchorContract is Ownable {
     /// @param seed The claimed seed (keccak256 of proof).
     function verifyVRF(bytes calldata drandSig, uint256 blockNumber, bytes calldata vrfProof, bytes32 seed)
         external
-        view
+        view 
         returns (bool)
     {
         return BLSVRFVerifier.verify(vrfPubKey, drandSig, blockNumber, vrfProof, seed);

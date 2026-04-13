@@ -1,10 +1,10 @@
 # fast-drand-vrf
 
-Per-block verifiable randomness for EVM L2s with centralized sequencers.
+Per-block verifiable randomness for fast EVM chains.
 
 Anchors to [drand](https://drand.love/) quicknet (real mainnet beacon, ~3s rounds) and derives a fresh, unpredictable, onchain-verifiable seed for every block via sequencer BLS VRF.
 
-Built for fast chains like MegaETH, RISE, Abstract, and any EVM L2 where the sequencer controls block production.
+Built for fast chains like MegaETH, RISE, Abstract, and any EVM chains where the sequencer controls block production.
 
 ---
 
@@ -261,15 +261,14 @@ Default is `2`. On fast chains with 1–10ms blocks, the extra block delay is im
 Anyone can verify any block's randomness without trusting anyone:
 
 ```
-1. Call blockRandomness(targetBlock) on AnchorContract → get seed and drandRound
+1. Call blockRandomness(targetBlock) on AnchorContract → get seed, vrfProof, and drandRound
 2. Call drandAnchors(drandRound) → get drandSig
 3. Call anchorContract.verifyDrand(drandRound, drandSig)               → must return true
-4. Get vrfProof from postBlockRandomness calldata for target block
-5. Call anchorContract.verifyVRF(drandSig, blockNumber, vrfProof, seed) → must return true
-6. seed is confirmed genuine
+4. Call anchorContract.verifyVRF(drandSig, blockNumber, vrfProof, seed) → must return true
+5. seed is confirmed genuine
 ```
 
-All inputs are onchain — calldata or contract storage. No offchain data needed.
+All inputs are in contract storage — no tx calldata lookups needed.
 
 > Use `blockRandomness(targetBlock).drandRound` to get the exact drand round used for that block — not `latestDrandRound`, which changes over time.
 

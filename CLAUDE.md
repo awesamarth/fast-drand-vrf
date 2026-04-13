@@ -1,6 +1,6 @@
 # Fast-Drand VRF — Verifiable Randomness for Fast EVM Chains
 
-Per-block randomness system for centralized-sequencer EVM L2s (MegaETH, RISE, Abstract, etc.). Anchors to drand's public beacon every ~3s, derives per-block randomness via sequencer BLS VRF. Fully onchain verifiable.
+Per-block randomness system for centralized-sequencer chains. Anchors to drand's public beacon every ~3s, derives per-block randomness via sequencer BLS VRF. Fully onchain verifiable.
 
 ---
 
@@ -212,15 +212,14 @@ Requires EIP-2537 (BLS12-381 precompiles, Pectra). Confirm chain support before 
 Anyone can verify any block's randomness:
 
 ```
-1. Call blockRandomness(targetBlock) on AnchorContract → get seed and drandRound
+1. Call blockRandomness(targetBlock) on AnchorContract → get seed, vrfProof, and drandRound
 2. Call drandAnchors(drandRound) → get drandSig
 3. Call anchorContract.verifyDrand(drandRound, drandSig) → must be true
-4. Get vrfProof from postBlockRandomness tx calldata for target block
-5. Call anchorContract.verifyVRF(drandSig, blockNumber, vrfProof, seed) → must be true
-6. seed is confirmed genuine
+4. Call anchorContract.verifyVRF(drandSig, blockNumber, vrfProof, seed) → must be true
+5. seed is confirmed genuine
 ```
 
-All inputs are onchain (tx calldata or contract storage). No offchain data needed.
+All inputs are in contract storage. No offchain data or tx calldata lookups needed.
 
 ---
 
