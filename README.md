@@ -9,7 +9,7 @@ Per-block verifiable randomness for EVM chains.
 Anchors to [drand](https://drand.love/) quicknet (real mainnet beacon, ~3s rounds) and derives a fresh, unpredictable, onchain-verifiable seed for every block via BLS VRF.
 
 Works on:
-- **Centralized-sequencer chains** (MegaETH, RISE, Abstract, etc.) — VRF runs inside or alongside the sequencer
+- **Centralized-sequencer chains** — VRF runs inside or alongside the sequencer
 - **Any EVM chain** — run the VRF backend as a standalone service independent of block production
 
 ---

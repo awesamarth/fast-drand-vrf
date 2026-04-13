@@ -2,7 +2,7 @@
 
 Per-block randomness system for EVM chains. Anchors to drand's public beacon every ~3s, derives per-block randomness via BLS VRF. Fully onchain verifiable.
 
-Works on centralized-sequencer chains (MegaETH, RISE, Abstract, etc.) and any EVM chain running a standalone VRF service.
+Works on centralized-sequencer chains and any EVM chain running a standalone VRF service.
 
 ---
 
