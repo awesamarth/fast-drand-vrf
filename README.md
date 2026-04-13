@@ -1,10 +1,16 @@
 # fast-drand-vrf
 
-Per-block verifiable randomness for fast EVM chains.
+<p align="center">
+  <img src="assets/logo.png" alt="fast-drand-vrf" width="180" />
+</p>
 
-Anchors to [drand](https://drand.love/) quicknet (real mainnet beacon, ~3s rounds) and derives a fresh, unpredictable, onchain-verifiable seed for every block via sequencer BLS VRF.
+Per-block verifiable randomness for EVM chains.
 
-Built for fast chains like MegaETH, RISE, Abstract, and any EVM chains where the sequencer controls block production.
+Anchors to [drand](https://drand.love/) quicknet (real mainnet beacon, ~3s rounds) and derives a fresh, unpredictable, onchain-verifiable seed for every block via BLS VRF.
+
+Works on:
+- **Centralized-sequencer chains** (MegaETH, RISE, Abstract, etc.) — VRF runs inside or alongside the sequencer
+- **Any EVM chain** — run the VRF backend as a standalone service independent of block production
 
 ---
 
@@ -13,10 +19,10 @@ Built for fast chains like MegaETH, RISE, Abstract, and any EVM chains where the
 Two layers:
 
 **Layer 1 — drand anchor (every ~3s)**
-The sequencer fetches the latest drand quicknet beacon and posts it onchain. The contract verifies the BLS12-381 signature using EIP-2537 precompiles — no trust needed.
+The VRF backend fetches the latest drand quicknet beacon and posts it onchain. The contract verifies the BLS12-381 signature using EIP-2537 precompiles — fully trustless, anyone can verify.
 
 **Layer 2 — per-block VRF (every block)**
-The sequencer signs `drandSig || blockNumber` with its BLS private key and posts the proof onchain. The contract verifies the pairing and stores `seed = keccak256(proof)`.
+The VRF backend signs `drandSig || blockNumber` with its BLS private key and posts the proof onchain. The contract verifies the pairing and stores `seed = keccak256(proof)`.
 
 ```
 proof = BLS.sign(vrfPrivKey, drandSig || blockNumber)
@@ -35,7 +41,7 @@ The seed is unpredictable (requires the private key), deterministic (no grinding
 
 ### Same-block
 
-The seed for block N is posted *in* block N by the sequencer. Consumers read it directly.
+The seed for block N is posted *in* block N by the VRF backend. Requires the backend to be integrated into the sequencer so it can include the tx in the same block it targets. Consumers read the seed directly.
 
 ```solidity
 bytes32 seed = anchorContract.getBlockSeed(block.number);
@@ -43,12 +49,13 @@ uint256 result = uint256(keccak256(abi.encodePacked(seed, msg.sender))) % 6;
 ```
 
 - Zero latency
-- Sequencer knows the seed before user txs in that block — **revert attack possible**. A user could submit a tx, observe the outcome, and revert if unfavorable.
-- Use only when consumers are trusted: protocol self-updates, cosmetic randomness, games where all actors are known-good
+- VRF backend knows the seed before user txs in that block — **revert attack possible**. A user could submit a tx, observe the outcome, and revert if unfavorable.
+- Use only for trusted consumers: protocol self-updates, cosmetic randomness, games where all actors are known-good
+- **Requires sequencer integration** — only works on centralized-sequencer chains where the VRF backend controls tx ordering
 
 ### Callback (next-block)
 
-User commits in block N. Seed for N+1 doesn't exist yet. Sequencer fulfills in block N+1 (or N+2 if running a separate backend).
+User commits in block N. Seed for N+1 doesn't exist yet. VRF backend fulfills in block N+1 (or N+2 if running as a separate service).
 
 ```solidity
 contract MyGame is CallbackConsumer {
@@ -62,13 +69,16 @@ contract MyGame is CallbackConsumer {
 - ~1 block delay (imperceptible on fast chains)
 - No revert attacks — seed is unknown at commit time
 - Good for: lotteries, dice games, any adversarial user scenario
+- **Works on any EVM chain** — the VRF backend is independent of block production. Can run on decentralized-sequencer chains or as a standalone oracle service.
+- Users don't need to trust the VRF provider — every proof is verified onchain, so the provider can post seeds but cannot manipulate them
 
 | | Same-block | Callback |
 |---|---|---|
 | Latency | Instant | ~1 block |
 | Revert attack | Possible | Not possible |
 | Use case | Trusted protocols | Adversarial users |
-| Integration | Must be in-sequencer | In-sequencer or separate backend |
+| Chain requirement | Centralized sequencer | Any EVM chain |
+| Integration | Must be in-sequencer | In-sequencer (`FULFILL_DELAY=1`) or standalone service (`FULFILL_DELAY=2`) |
 
 ---
 
@@ -150,7 +160,7 @@ forge script script/Deploy.s.sol \
 
 Copy the deployed `AnchorContract` address into `.env` as `ANCHOR_CONTRACT`.
 
-### 5. Run the sequencer backend
+### 5. Run the VRF backend
 
 **Same-block:**
 ```bash
@@ -175,13 +185,13 @@ Healthy logs look like:
 
 ## Integration guide
 
-### For chain teams (MegaETH, RISE, Abstract, etc.)
+### For chain teams and VRF operators
 
 Two deployment options:
 
-**Option A: Sequencer-integrated** — VRF logic runs inside the sequencer process. The sequencer includes `postBlockRandomness` and `fulfillRandomness` txs in each block it produces. Set `FULFILL_DELAY=1`. This is the ideal setup: zero extra latency, guaranteed tx ordering.
+**Option A: Sequencer-integrated** — VRF logic runs inside the sequencer process. The sequencer includes `postBlockRandomness` and `fulfillRandomness` txs in each block it produces. Set `FULFILL_DELAY=1`. Ideal for centralized-sequencer chains: zero extra latency, guaranteed tx ordering. Also enables the same-block pattern.
 
-**Option B: Separate backend** — Run the VRF backend as a standalone service that watches blocks and submits txs externally. Set `FULFILL_DELAY=2` (default). The backend posts `postBlockRandomness(N)` as an external tx that mines in block N (or N+1 on slower chains). By block N+2, the seed is guaranteed onchain, so `fulfillRandomness` can safely execute.
+**Option B: Standalone VRF service** — Run the VRF backend as an independent service that watches blocks and submits txs externally. Set `FULFILL_DELAY=2` (default). Works on any EVM chain regardless of sequencer architecture — the backend just needs an RPC endpoint. Only the callback pattern is available in this setup.
 
 Both options use the same contracts. The only difference is `FULFILL_DELAY` and whether the backend controls tx ordering within blocks.
 
@@ -250,7 +260,7 @@ Flow:
 | Value | When to use | Why |
 |---|---|---|
 | `1` | Backend IS the sequencer | Sequencer controls tx ordering — it includes `postBlockRandomness(N+1)` before `fulfillRandomness` in the same block. Seed is guaranteed available. |
-| `2` | Backend is a separate process | Backend submits `postBlockRandomness(N+1)` as an external tx. It needs one block to mine. By block N+2, seed for N+1 is onchain, so fulfill is safe. |
+| `2` | Backend is a standalone service | Backend submits `postBlockRandomness(N+1)` as an external tx. It needs one block to mine. By block N+2, seed for N+1 is onchain, so fulfill is safe. |
 
 Default is `2`. On fast chains with 1–10ms blocks, the extra block delay is imperceptible to users.
 
@@ -340,7 +350,7 @@ cast call <EXAMPLE_CALLBACK> "results(uint256)" 0 --rpc-url http://127.0.0.1:854
 | | |
 |---|---|
 | VRF private key | Keep in an HSM. Compromise means predictable seeds. Rotate via `rotateVRFKey(newPubKey)`. |
-| Sequencer withholding | Sequencer can refuse to post anchors or seeds. Mitigate with slashing/penalties. |
-| Same-block revert attack | Sequencer knows seed before user txs. Use callback pattern for adversarial users. |
-| Single VRF key | Accepted tradeoff — fast L2s already assume sequencer trust. |
+| VRF provider withholding | Provider can refuse to post anchors or seeds (liveness attack). Cannot produce false proofs — only valid proofs are accepted onchain. Mitigate with slashing/penalties or redundant providers. |
+| Same-block revert attack | VRF backend knows seed before user txs. Use callback pattern for adversarial users. |
+| Single VRF key | Permissioned but verifiable — provider can withhold but cannot manipulate. Acceptable when liveness guarantees exist. |
 | Pectra dependency | EIP-2537 required. Verify your chain supports it before deploying. |

@@ -1,6 +1,8 @@
 # Fast-Drand VRF — Verifiable Randomness for Fast EVM Chains
 
-Per-block randomness system for centralized-sequencer chains. Anchors to drand's public beacon every ~3s, derives per-block randomness via sequencer BLS VRF. Fully onchain verifiable.
+Per-block randomness system for EVM chains. Anchors to drand's public beacon every ~3s, derives per-block randomness via BLS VRF. Fully onchain verifiable.
+
+Works on centralized-sequencer chains (MegaETH, RISE, Abstract, etc.) and any EVM chain running a standalone VRF service.
 
 ---
 
@@ -31,7 +33,7 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --private-key $D
 
 Copy the deployed `AnchorContract` address into `.env` as `ANCHOR_CONTRACT`.
 
-### 3. Run the Sequencer Backend
+### 3. Run the VRF Backend
 
 **Same-block randomness** (low-stakes, instant):
 ```bash
@@ -53,20 +55,20 @@ bun run start:callback
 
 | Keypair | Curve | Purpose |
 |---|---|---|
-| Sequencer tx key | secp256k1 | Signs `postDrandAnchor` / `postBlockRandomness` txs |
+| VRF backend tx key | secp256k1 | Signs `postDrandAnchor` / `postBlockRandomness` txs |
 | VRF key | BLS12-381 | Computes VRF proof — **keep secret** |
 
 ### Two-Layer Design
 
 ```
 Layer 1 — drand anchor (every ~3s):
-  drand quicknet beacon → sequencer calls postDrandAnchor(round, drandSig)
+  drand quicknet beacon → VRF backend calls postDrandAnchor(round, drandSig)
   Contract verifies BLS12-381 signature onchain (Zodomo library)
 
 Layer 2 — per-block randomness (every block):
   proof = BLS.sign(vrfPrivKey, drandSig || blockNumber)
   seed  = keccak256(proof)
-  sequencer calls postBlockRandomness(blockNumber, proof, seed)
+  VRF backend calls postBlockRandomness(blockNumber, proof, seed)
   Contract verifies BLS pairing: e(proof, G2_gen) == e(H(input), vrfPubKey)
 ```
 
@@ -113,9 +115,11 @@ contract MyGame is CallbackConsumer {
 
 Flow:
 1. User calls `requestRandomness()` in block N → emits `RandomnessRequested`
-2. Sequencer calls `fulfillRandomness(requestId)` in block N+1 (after posting seed for N+1)
+2. VRF backend calls `fulfillRandomness(requestId)` after posting seed for block N+1
 3. `_onFulfill` called with `keccak256(seed[N+1], requestId, requester)`
 4. `RandomnessFulfilled` event emitted — frontend listens for this
+
+Works on any EVM chain — the VRF backend is independent of block production. Users don't need to trust the VRF provider: every proof is verified onchain, so invalid seeds are rejected. The only risk is liveness (provider withholding), not manipulation.
 
 ---
 
@@ -162,7 +166,9 @@ The same-block backend runs two independent loops:
 
 This is simpler because there's no callback fulfillment. The cached sig approach works here because same-block consumers tolerate occasional missed blocks during drand transitions — the seed just won't be available for that block.
 
-**Caveat:** The same-block pattern is vulnerable to revert attacks. The sequencer knows the seed before user txs in that block, so a malicious user could submit a tx, see the outcome, and revert if unfavorable. Use same-block only when consumers are trusted (e.g. a protocol updating its own state, cosmetic randomness). For adversarial users (lotteries, dice, games with real stakes), use the callback pattern.
+**Caveat:** The same-block pattern is vulnerable to revert attacks. The VRF backend knows the seed before user txs in that block, so a malicious user could submit a tx, see the outcome, and revert if unfavorable. Use same-block only when consumers are trusted (e.g. a protocol updating its own state, cosmetic randomness). For adversarial users (lotteries, dice, games with real stakes), use the callback pattern.
+
+**Also note:** Same-block requires sequencer integration — the backend must control tx ordering within a block to guarantee the seed is posted before user txs. This pattern is only viable on centralized-sequencer chains.
 
 ### FULFILL_DELAY
 
@@ -171,7 +177,7 @@ Controls how many blocks after a request's `commitBlock` the backend waits befor
 | Value | Use case |
 |---|---|
 | `1` | Backend is integrated into the sequencer — controls tx ordering within a block, so seed for block N+1 is guaranteed posted before the fulfill tx in that same block. |
-| `2` | Backend is a separate machine — it posts `postBlockRandomness(N+1)` as an external tx which mines in block N+1 or later. By block N+2, that seed is guaranteed onchain, so `fulfillRandomness` can safely read it. |
+| `2` | Backend is a standalone service — it posts `postBlockRandomness(N+1)` as an external tx which mines in block N+1 or later. By block N+2, that seed is guaranteed onchain, so `fulfillRandomness` can safely read it. Works on any chain. |
 
 Default is `2`. On fast chains (1–10ms blocks), the extra block delay is imperceptible.
 
@@ -200,10 +206,11 @@ Requires EIP-2537 (BLS12-381 precompiles, Pectra). Confirm chain support before 
 | | Same-block | Callback (next-block) |
 |---|---|---|
 | Latency | Instant | ~1 block delay |
-| Revert attack | Possible (sequencer knows seed before user txs) | Not possible (seed unknown at commit time) |
+| Revert attack | Possible (VRF backend knows seed before user txs) | Not possible (seed unknown at commit time) |
 | Use case | Trusted contracts, protocol self-updates, cosmetic | Adversarial users, lotteries, high-stakes games |
+| Chain requirement | Centralized sequencer only | Any EVM chain |
 | Consumer | Read `getBlockSeed(block.number)` directly | Inherit `CallbackConsumer`, override `_onFulfill` |
-| Integration | Sequencer-only (must be in-block) | Sequencer-integrated (`FULFILL_DELAY=1`) or separate backend (`FULFILL_DELAY=2`) |
+| Integration | Sequencer-integrated only (`FULFILL_DELAY=1`) | Sequencer-integrated (`FULFILL_DELAY=1`) or standalone service (`FULFILL_DELAY=2`) |
 
 ---
 
@@ -249,11 +256,11 @@ Test vectors use real drand quicknet round 20791007 signatures and real BLS VRF 
 anvil --block-time 2
 ```
 
-Anvil's default account #0 will be used as sequencer + deployer:
+Anvil's default account #0 will be used as VRF backend + deployer:
 - Address: `0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`
 - Key: `0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80`
 
-> **Important:** Make sure no other process (e.g. a previous bun backend) is connected to port 8545 before starting Anvil. Leftover bun processes will send txs and consume nonces. Check with `lsof -i :8545` and kill any stale processes.
+> **Important:** Make sure no other process (e.g. a previous bun VRF backend) is connected to port 8545 before starting Anvil. Leftover bun processes will send txs and consume nonces. Check with `lsof -i :8545` and kill any stale processes.
 
 ### Step 2 — Generate keypair + fill .env
 
@@ -328,7 +335,7 @@ Note the `contractAddress` from the output — this is your `EXAMPLE_CALLBACK` a
 
 ### Step 6 — Roll the dice
 
-> **Important:** Use a **different account** than the sequencer for user txs. The sequencer account (account #0) is used by the backend — sending txs from it externally will cause nonce collisions. Use Anvil account #1:
+> **Important:** Use a **different account** than the VRF backend for user txs. The backend account (account #0) is used by the VRF backend — sending txs from it externally will cause nonce collisions. Use Anvil account #1:
 
 ```bash
 cast send \
@@ -369,7 +376,7 @@ if (blockNumber != block.number) revert WrongBlock(block.number, blockNumber);
 if (blockNumber > block.number) revert WrongBlock(block.number, blockNumber);
 ```
 
-**Why:** On a real fast L2, the sequencer controls block production and includes `postBlockRandomness` in the same block it targets — `blockNumber == block.number` is always true. On Anvil, the backend tx is broadcast after the block is announced and mines in the *next* block, so `blockNumber != block.number`. The relaxed `>` check allows past blocks to be posted, which would be unsafe in production (sequencer could backdate seeds).
+**Why:** On a real fast L2 with sequencer integration, `postBlockRandomness` is included in the same block it targets — `blockNumber == block.number` is always true. On Anvil, the backend tx is broadcast after the block is announced and mines in the *next* block, so `blockNumber != block.number`. The relaxed `>` check allows past blocks to be posted, which would be unsafe in production (VRF backend could backdate seeds).
 
 **Do not ship the relaxed check to production.**
 
@@ -379,8 +386,8 @@ if (blockNumber > block.number) revert WrongBlock(block.number, blockNumber);
 
 | Tradeoff | Severity | Mitigation |
 |---|---|---|
-| Sequencer can withhold anchor | Medium | Slashing / penalty for missed rounds |
+| VRF provider can withhold (liveness) | Medium | Slashing / penalty for missed rounds; redundant providers |
 | VRF key compromise | High | Key rotation via `rotateVRFKey`, keep in HSM |
 | Same-block revert attack | Medium | Use callback pattern for adversarial consumers |
 | Pectra precompile dependency | Low | All modern L2s support EIP-2537 |
-| Single centralized VRF key | Medium | Accepted — sequencer trust already assumed on fast L2s |
+| Single VRF key | Medium | Permissioned but verifiable — provider can withhold but cannot produce false proofs |
